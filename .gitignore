@@ -1,0 +1,7 @@
+# テスト素材（意図的に脆弱なコード＋架空のダミーAPIキー）は公開しない。
+# GitHub の secret scanning / push protection に拒否されるのを避けるため。
+evals/
+
+# Python
+__pycache__/
+*.pyc

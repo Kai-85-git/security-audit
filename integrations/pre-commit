@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# security-audit pre-commit フック — コミット直前に「ステージ済みファイル」をスキャンし、
+# 秘密情報（APIキー・秘密鍵・トークン等）の混入を検出したらコミットを止める。
+#
+# 導入:
+#   cp "<repo>/.claude/skills/security-audit/integrations/pre-commit" .git/hooks/pre-commit
+#   chmod +x .git/hooks/pre-commit
+#
+# 既定はシークレット検出のみ（誤検知が少なく、止めるべき価値が高いため）。
+# 全カテゴリで止めたい場合は環境変数 SECURITY_AUDIT_FULL=1 を設定する。
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+TRIAGE="$REPO_ROOT/.claude/skills/security-audit/scripts/triage_scan.py"
+[ -f "$TRIAGE" ] || TRIAGE="$REPO_ROOT/departments/研究開発部/Claude Code/my-skills/security-audit/scripts/triage_scan.py"
+
+if [ ! -f "$TRIAGE" ]; then
+  echo "[security-audit] triage_scan.py が見つからないためスキップします。" >&2
+  exit 0
+fi
+
+# ステージ済みの追加/変更ファイルのみ対象（削除は除外）
+mapfile -t FILES < <(git diff --cached --name-only --diff-filter=ACM)
+[ ${#FILES[@]} -eq 0 ] && exit 0
+
+# 注意: set -e 下で「実行→$?を見る」と非ゼロ時に即終了して案内が出ないため、if ! で受ける
+if [ "${SECURITY_AUDIT_FULL:-0}" = "1" ]; then
+  SCAN_ARGS=(--fail-on 4 --min-score 4)
+else
+  SCAN_ARGS=(--secrets-only --fail-on 1)
+fi
+
+if ! python3 "$TRIAGE" --files "${FILES[@]}" "${SCAN_ARGS[@]}"; then
+  echo "" >&2
+  echo "[security-audit] 上記の検出によりコミットを中止しました。" >&2
+  echo "  - 誤検知の場合: 該当箇所を確認し、問題なければ 'git commit --no-verify' で回避できます。" >&2
+  echo "  - 秘密情報の場合: コードから除去し、環境変数/シークレットマネージャへ移し、鍵をローテーションしてください。" >&2
+  exit 1
+fi
+exit 0

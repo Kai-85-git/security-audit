@@ -1,0 +1,51 @@
+# security-audit — GitHub Actions ワークフロー（サンプル）
+#
+# 配置: リポジトリの .github/workflows/security-audit.yml にコピーする。
+# 前提: スキルが <repo>/.claude/skills/security-audit/ にコミットされていること
+#       （bash scripts/install.sh --project でコミット対象に含められる）。
+#
+# 動作:
+#   1) triage_scan.py で静的トリアージ → SARIF を GitHub code scanning にアップロード
+#      （Security タブに表示される。private リポジトリは Advanced Security が必要な場合あり）
+#   2) dependency_audit.py で依存ライブラリの既知 CVE を確認（ログに出力）
+#   3) ステージ相当の高リスク検出があれば PR を fail させる（任意）
+
+name: security-audit
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write   # SARIF アップロードに必要
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Static triage scan (SARIF)
+        run: |
+          python ".claude/skills/security-audit/scripts/triage_scan.py" . \
+            --sarif triage.sarif --min-score 1 --quiet || true
+
+      - name: Upload SARIF to code scanning
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: triage.sarif
+        continue-on-error: true
+
+      - name: Dependency CVE audit
+        run: |
+          python ".claude/skills/security-audit/scripts/dependency_audit.py" . || true
+
+      - name: Fail on high-severity static findings
+        run: |
+          python ".claude/skills/security-audit/scripts/triage_scan.py" . \
+            --fail-on 5 --quiet
